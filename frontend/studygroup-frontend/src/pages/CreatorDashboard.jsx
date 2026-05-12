@@ -14,7 +14,13 @@ import {
   FaClock,
   FaTimesCircle,
 } from "react-icons/fa";
-import { groupsApi, joinRequestsApi, notificationsApi } from "../services/studyGroupApi.js";
+import {
+  groupsApi,
+  joinRequestsApi,
+  notificationsApi,
+  formatMeetingSchedule,
+} from "../services/studyGroupApi.js";
+import { addNotification } from "../utils/notifications.js";
 
 export default function CreatorDashboard() {
   const navigate = useNavigate();
@@ -44,7 +50,21 @@ export default function CreatorDashboard() {
         joinRequestsApi.forCreator(),
         notificationsApi.list(),
       ]);
-      const gList = Array.isArray(grps) ? grps : [];
+      const gList = Array.isArray(grps)
+        ? grps.map((g) => ({
+            id: g.id,
+            title: g.subject,
+            subject: g.subject,
+            description: g.description,
+            maximumMembers: g.maximumMembers,
+            image:
+              "https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600",
+            type: g.meetingType || "Online",
+            members: `Up to ${g.maximumMembers ?? "?"}`,
+            meeting: formatMeetingSchedule(g.meetingSchedule),
+            status: (g.status || "").toLowerCase(),
+          }))
+        : [];
       setCreatorGroups(gList);
       setGroupMessages(
         gList.reduce((acc, g) => {
@@ -60,8 +80,19 @@ export default function CreatorDashboard() {
   };
 
   useEffect(() => {
-    refresh();
+    const id = setTimeout(() => {
+      void refresh();
+    }, 0);
+    return () => clearTimeout(id);
   }, [activeSection]);
+
+  useEffect(() => {
+    const onNotify = () => {
+      void notificationsApi.list().then((rows) => setNotifications(rows));
+    };
+    window.addEventListener("studygroup-notifications", onNotify);
+    return () => window.removeEventListener("studygroup-notifications", onNotify);
+  }, []);
 
   const pendingRequests = requests.filter((req) => req.status === "Pending");
   const approvedRequests = requests.filter((req) => req.status === "Approved");
@@ -69,10 +100,31 @@ export default function CreatorDashboard() {
   const creatorNotifications = notifications;
 
   const handleApprove = async (requestId) => {
+    const req = requests.find((r) => r.id === requestId);
     try {
       await joinRequestsApi.approve(requestId);
+      const me = JSON.parse(localStorage.getItem("loggedInUser") || "null");
+      addNotification({
+        type: "join-request",
+        title: "Join request approved",
+        message: `You approved ${req?.userName || "a student"} for "${req?.groupTitle || "your group"}".`,
+        userEmail: me?.email || "",
+        groupId: req?.groupId,
+        groupTitle: req?.groupTitle,
+        forEveryone: false,
+      });
+      if (req?.userEmail) {
+        addNotification({
+          type: "join-request",
+          title: "Request approved",
+          message: `You were approved to join "${req?.groupTitle || "a study group"}".`,
+          userEmail: req.userEmail,
+          groupId: req?.groupId,
+          groupTitle: req?.groupTitle,
+          forEveryone: false,
+        });
+      }
       await refresh();
-      const req = requests.find((r) => r.id === requestId);
       alert(`Approved request for ${req?.userName || requestId}`);
     } catch (e) {
       alert(e.message || "Could not approve request");
@@ -80,10 +132,31 @@ export default function CreatorDashboard() {
   };
 
   const handleReject = async (requestId) => {
+    const req = requests.find((r) => r.id === requestId);
     try {
       await joinRequestsApi.reject(requestId);
+      const me = JSON.parse(localStorage.getItem("loggedInUser") || "null");
+      addNotification({
+        type: "join-request",
+        title: "Join request rejected",
+        message: `You rejected ${req?.userName || "a student"} for "${req?.groupTitle || "your group"}".`,
+        userEmail: me?.email || "",
+        groupId: req?.groupId,
+        groupTitle: req?.groupTitle,
+        forEveryone: false,
+      });
+      if (req?.userEmail) {
+        addNotification({
+          type: "join-request",
+          title: "Request not approved",
+          message: `Your request to join "${req?.groupTitle || "a study group"}" was rejected.`,
+          userEmail: req.userEmail,
+          groupId: req?.groupId,
+          groupTitle: req?.groupTitle,
+          forEveryone: false,
+        });
+      }
       await refresh();
-      const req = requests.find((r) => r.id === requestId);
       alert(`Rejected request for ${req?.userName || requestId}`);
     } catch (e) {
       alert(e.message || "Could not reject request");
@@ -123,7 +196,7 @@ export default function CreatorDashboard() {
     }
 
     const message = {
-      id: Date.now(),
+      id: `${groupId}-${messageText.length}-${(groupMessages[groupId] || []).length}`,
       sender: currentUser.fullName || "Creator",
       text: messageText,
     };
@@ -157,11 +230,12 @@ export default function CreatorDashboard() {
   };
 
   const getGroupStatusBadge = (status) => {
-    if (status === "approved") {
+    const s = (status || "").toLowerCase();
+    if (s === "approved") {
       return "bg-green-100 text-green-700";
     }
 
-    if (status === "rejected") {
+    if (s === "rejected") {
       return "bg-red-100 text-red-700";
     }
 
@@ -169,14 +243,16 @@ export default function CreatorDashboard() {
   };
 
   const getGroupStatusText = (status) => {
-    if (status === "approved") return "Approved";
-    if (status === "rejected") return "Rejected";
+    const s = (status || "").toLowerCase();
+    if (s === "approved") return "Approved";
+    if (s === "rejected") return "Rejected";
     return "Pending";
   };
 
   const getGroupStatusIcon = (status) => {
-    if (status === "approved") return <FaCheckCircle />;
-    if (status === "rejected") return <FaTimesCircle />;
+    const s = (status || "").toLowerCase();
+    if (s === "approved") return <FaCheckCircle />;
+    if (s === "rejected") return <FaTimesCircle />;
     return <FaClock />;
   };
 
@@ -267,6 +343,11 @@ export default function CreatorDashboard() {
         </aside>
 
         <main className="lg:col-span-3 bg-white rounded-3xl shadow-lg border p-5 md:p-8">
+          {loadErr && (
+            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-red-800 text-sm">
+              {loadErr}
+            </div>
+          )}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
             <h2 className="text-3xl font-bold text-slate-900">
               Welcome:{" "}

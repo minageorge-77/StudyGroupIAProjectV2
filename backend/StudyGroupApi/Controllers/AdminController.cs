@@ -78,13 +78,18 @@ public class AdminController : ControllerBase
             {
                 g.Id,
                 CreatorName = g.Creator.FullName,
+                CreatorEmail = g.Creator.Email,
                 g.Subject,
                 g.Description,
                 g.MaximumMembers,
                 MeetingType = g.MeetingType.ToString(),
                 g.Location,
                 g.MeetingSchedule,
-                Status = g.Status.ToString()
+                Status = g.Status.ToString(),
+                ApprovedMemberCount = g.JoinRequests.Count(j =>
+                    j.Status == ApprovalStatus.Approved),
+                PendingJoinRequestCount = g.JoinRequests.Count(j =>
+                    j.Status == ApprovalStatus.Pending),
             })
             .ToListAsync();
 

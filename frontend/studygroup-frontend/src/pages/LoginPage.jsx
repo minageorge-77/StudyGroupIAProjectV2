@@ -1,8 +1,8 @@
 import { Link, useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { FaBookOpen } from "react-icons/fa";
-import { authApi } from "../services/studyGroupApi.js";
 import { mapUserFromApi, setSession } from "../services/session.js";
+import { login } from "../api/authApi.js";
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -44,10 +44,7 @@ export default function LoginPage() {
     setSubmitting(true);
 
     try {
-      const data = await authApi.login({
-        email: formData.email,
-        password: formData.password,
-      });
+      const data = await login(formData.email, formData.password);
 
       const user = mapUserFromApi(data.user);
       setSession({ accessToken: data.accessToken, user });

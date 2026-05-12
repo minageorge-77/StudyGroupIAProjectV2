@@ -1,12 +1,20 @@
 import { useMemo, useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { FaBookOpen, FaSearch, FaFilter } from "react-icons/fa";
-import { groupsApi, joinRequestsApi } from "../services/studyGroupApi.js";
+import {
+  groupsApi,
+  joinRequestsApi,
+  formatMeetingSchedule,
+  isGroupMember,
+  recordStudentJoinRequest,
+} from "../services/studyGroupApi.js";
+import { addNotification } from "../utils/notifications.js";
 
 export default function BrowseGroupsPage() {
   const navigate = useNavigate();
 
   const [storedCreatorGroups, setStoredCreatorGroups] = useState([]);
+  const [myCreatorGroupIds, setMyCreatorGroupIds] = useState(() => new Set());
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
@@ -21,12 +29,23 @@ export default function BrowseGroupsPage() {
       setLoading(true);
       try {
         const q = {};
-        if (searchTerm.trim()) q.search = searchTerm.trim();
         if (selectedSubject !== "All Subjects") q.subject = selectedSubject;
-        if (selectedType !== "All Types") q.type = selectedType;
         const data = await groupsApi.search(q);
+        let rows = Array.isArray(data) ? data : [];
+        if (searchTerm.trim()) {
+          const t = searchTerm.trim().toLowerCase();
+          rows = rows.filter(
+            (g) =>
+              (g.subject || "").toLowerCase().includes(t) ||
+              (g.creatorName || "").toLowerCase().includes(t) ||
+              (g.location || "").toLowerCase().includes(t)
+          );
+        }
+        if (selectedType !== "All Types") {
+          rows = rows.filter((g) => (g.meetingType || "") === selectedType);
+        }
         if (!cancelled) {
-          setStoredCreatorGroups(Array.isArray(data) ? data : []);
+          setStoredCreatorGroups(rows);
           setLoadError("");
         }
       } catch (e) {
@@ -46,11 +65,11 @@ export default function BrowseGroupsPage() {
     () =>
       storedCreatorGroups.map((group) => ({
         id: group.id,
-        title: group.title,
+        title: group.subject || "Study group",
         subject: group.subject,
-        time: group.time || "Not specified",
-        members: group.members || `0/${group.maxMembers || 0}`,
-        type: group.type || "Online",
+        time: formatMeetingSchedule(group.meetingSchedule),
+        members: `Up to ${group.maximumMembers ?? 0} members`,
+        type: group.meetingType || "Online",
         image:
           group.image ||
           "https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600",
@@ -74,6 +93,27 @@ export default function BrowseGroupsPage() {
 
   const [membershipMap, setMembershipMap] = useState({});
   const [pendingMap, setPendingMap] = useState({});
+
+  useEffect(() => {
+    const u = getCurrentUser();
+    if (!u || u.role !== "creator" || !localStorage.getItem("accessToken")) {
+      setMyCreatorGroupIds(new Set());
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const mine = await groupsApi.mineCreator();
+        if (cancelled) return;
+        setMyCreatorGroupIds(new Set((mine || []).map((g) => g.id)));
+      } catch {
+        if (!cancelled) setMyCreatorGroupIds(new Set());
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshKey]);
 
   useEffect(() => {
     const u = getCurrentUser();
@@ -105,22 +145,29 @@ export default function BrowseGroupsPage() {
     }
     let cancelled = false;
     (async () => {
-      try {
-        const joined = await groupsApi.mineJoined();
+      const m = {};
+      for (const g of storedCreatorGroups) {
         if (cancelled) return;
-        const m = {};
-        for (const g of joined) m[g.id] = true;
-        setMembershipMap(m);
-      } catch {
-        /* ignore */
+        try {
+          if (await isGroupMember(g.id)) m[g.id] = true;
+        } catch {
+          /* skip */
+        }
       }
+      if (!cancelled) setMembershipMap(m);
     })();
     return () => {
       cancelled = true;
     };
-  }, [refreshKey, storedCreatorGroups.length]);
+  }, [refreshKey, storedCreatorGroups]);
 
   const isJoined = (groupId) => !!membershipMap[groupId];
+
+  const isOwnGroup = (group) => {
+    const u = getCurrentUser();
+    if (!u || u.role !== "creator") return false;
+    return myCreatorGroupIds.has(group.id);
+  };
 
   const hasPendingRequest = (groupId) => !!pendingMap[groupId];
 
@@ -134,11 +181,12 @@ export default function BrowseGroupsPage() {
       return;
     }
 
-    if (
-      currentUser.email &&
-      group.creatorEmail &&
-      currentUser.email.toLowerCase() === group.creatorEmail.toLowerCase()
-    ) {
+    if (currentUser.role !== "student") {
+      alert("Only students can request to join a study group.");
+      return;
+    }
+
+    if (isOwnGroup(group)) {
       alert("You cannot join a group you created.");
       return;
     }
@@ -155,6 +203,28 @@ export default function BrowseGroupsPage() {
 
     try {
       await joinRequestsApi.create(group.id);
+      recordStudentJoinRequest(group.id, group.title);
+      const u = getCurrentUser();
+      addNotification({
+        type: "join-request",
+        title: "Join request sent",
+        message: `You requested to join "${group.title}".`,
+        userEmail: u?.email || "",
+        groupId: group.id,
+        groupTitle: group.title,
+        forEveryone: false,
+      });
+      if (group.creatorEmail) {
+        addNotification({
+          type: "join-request",
+          title: "New join request",
+          message: `${u?.fullName || "A student"} requested to join "${group.title}".`,
+          userEmail: group.creatorEmail,
+          groupId: group.id,
+          groupTitle: group.title,
+          forEveryone: false,
+        });
+      }
       setRefreshKey((k) => k + 1);
       alert(`Join request sent to "${group.title}" successfully!`);
     } catch (e) {
@@ -180,10 +250,16 @@ export default function BrowseGroupsPage() {
     return "bg-blue-600 text-white hover:bg-blue-700 hover:scale-[1.03] hover:shadow-md active:scale-[0.98]";
   };
 
-  const isOwnGroup = (group) => {
+  const isOwnGroupForButton = (group) => {
     const u = getCurrentUser();
-    if (!u?.email || !group.creatorEmail) return false;
-    return u.email.toLowerCase() === group.creatorEmail.toLowerCase();
+    if (isOwnGroup(group)) return true;
+    if (
+      u?.email &&
+      group.creatorEmail &&
+      u.email.toLowerCase() === group.creatorEmail.toLowerCase()
+    )
+      return true;
+    return false;
   };
 
   return (
@@ -355,13 +431,13 @@ export default function BrowseGroupsPage() {
                       disabled={
                         isJoined(group.id) ||
                         hasPendingRequest(group.id) ||
-                        isOwnGroup(group)
+                        isOwnGroupForButton(group)
                       }
                       className={`flex-1 py-2.5 rounded-xl font-medium transition duration-300 ${getJoinButtonClass(
                         group.id
-                      )} ${isOwnGroup(group) ? "cursor-not-allowed opacity-60" : ""}`}
+                      )} ${isOwnGroupForButton(group) ? "cursor-not-allowed opacity-60" : ""}`}
                     >
-                      {isOwnGroup(group) ? "Your group" : getJoinButtonText(group.id)}
+                      {isOwnGroupForButton(group) ? "Your group" : getJoinButtonText(group.id)}
                     </button>
                   </div>
                 </div>

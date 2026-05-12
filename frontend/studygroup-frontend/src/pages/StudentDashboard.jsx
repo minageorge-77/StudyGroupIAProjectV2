@@ -10,7 +10,12 @@ import {
   FaCheckCircle,
   FaHourglassHalf,
 } from "react-icons/fa";
-import { groupsApi, joinRequestsApi, notificationsApi } from "../services/studyGroupApi.js";
+import {
+  groupsApi,
+  joinRequestsApi,
+  notificationsApi,
+  formatMeetingSchedule,
+} from "../services/studyGroupApi.js";
 
 export default function StudentDashboard() {
   const currentUser = JSON.parse(localStorage.getItem("loggedInUser") || "null") || {
@@ -41,18 +46,31 @@ export default function StudentDashboard() {
   };
 
   useEffect(() => {
-    refresh();
+    const id = setTimeout(() => {
+      void refresh();
+    }, 0);
+    return () => clearTimeout(id);
   }, [activeSection]);
+
+  useEffect(() => {
+    const onNotify = () => {
+      void notificationsApi.list().then((rows) => setNotifications(rows));
+    };
+    window.addEventListener("studygroup-notifications", onNotify);
+    return () => window.removeEventListener("studygroup-notifications", onNotify);
+  }, []);
 
   const myGroups = useMemo(() => {
     return creatorGroups.map((fullGroup) => ({
       id: fullGroup.id,
-      title: fullGroup.title,
+      title: fullGroup.subject || "Study group",
       subject: fullGroup.subject,
-      image: fullGroup.image,
-      type: fullGroup.type,
-      meeting: fullGroup.time,
-      members: fullGroup.members,
+      image:
+        fullGroup.image ||
+        "https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600",
+      type: fullGroup.meetingType || "Online",
+      meeting: formatMeetingSchedule(fullGroup.meetingSchedule),
+      members: `Up to ${fullGroup.maximumMembers ?? 0} members`,
     }));
   }, [creatorGroups]);
 

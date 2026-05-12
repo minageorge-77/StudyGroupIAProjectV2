@@ -55,6 +55,7 @@ public class GroupsController : ControllerBase
             {
                 g.Id,
                 CreatorName = g.Creator.FullName,
+                CreatorEmail = g.Creator.Email,
                 g.Subject,
                 g.Description,
                 g.MaximumMembers,
@@ -161,5 +162,72 @@ public class GroupsController : ControllerBase
         await _db.SaveChangesAsync();
 
         return Ok("Group deleted successfully.");
+    }
+
+    /// <summary>
+    /// Full member roster (creator + approved students). Admins may view any group; others only if they belong to the group.
+    /// </summary>
+    [HttpGet("{id}/members")]
+    [Authorize]
+    public async Task<IActionResult> GetGroupMemberRoster(int id)
+    {
+        var userId = UserHelper.GetUserId(User);
+        var isAdmin = User.IsInRole("Admin");
+
+        if (!isAdmin && !await IsStudyGroupMemberAsync(id, userId))
+        {
+            return Forbid();
+        }
+
+        var group = await _db.StudyGroups
+            .Include(g => g.Creator)
+            .FirstOrDefaultAsync(g => g.Id == id);
+
+        if (group == null)
+        {
+            return NotFound("Group not found.");
+        }
+
+        var students = await _db.JoinRequests
+            .Include(j => j.Student)
+            .Where(j => j.StudyGroupId == id && j.Status == ApprovalStatus.Approved)
+            .Select(j => new
+            {
+                Name = j.Student!.FullName,
+                Email = j.Student.Email
+            })
+            .ToListAsync();
+
+        var roster = new
+        {
+            group.Id,
+            group.Subject,
+            group.Description,
+            group.MaximumMembers,
+            MeetingType = group.MeetingType.ToString(),
+            group.Location,
+            group.MeetingSchedule,
+            Status = group.Status.ToString(),
+            CreatorName = group.Creator!.FullName,
+            CreatorEmail = group.Creator.Email,
+            StudentMembers = students,
+            TotalMemberCount = 1 + students.Count
+        };
+
+        return Ok(roster);
+    }
+
+    private async Task<bool> IsStudyGroupMemberAsync(int groupId, int userId)
+    {
+        var isCreator = await _db.StudyGroups.AnyAsync(g =>
+            g.Id == groupId &&
+            g.CreatorId == userId);
+
+        var isApprovedStudent = await _db.JoinRequests.AnyAsync(j =>
+            j.StudyGroupId == groupId &&
+            j.StudentId == userId &&
+            j.Status == ApprovalStatus.Approved);
+
+        return isCreator || isApprovedStudent;
     }
 }

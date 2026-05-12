@@ -12,9 +12,13 @@ import {
   FaChartBar,
 } from "react-icons/fa";
 import { adminApi } from "../services/studyGroupApi.js";
+import { addNotification } from "../utils/notifications.js";
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
+
+  const placeholderGroupImage =
+    "https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600";
 
   const currentUser = JSON.parse(localStorage.getItem("loggedInUser") || "null") || {
     fullName: "Admin",
@@ -35,35 +39,62 @@ export default function AdminDashboard() {
   const refresh = async () => {
     setLoadErr("");
     try {
-      const [s, c, g] = await Promise.all([
-        adminApi.stats(),
-        adminApi.creators(),
-        adminApi.groups(),
+      const [creators, groups] = await Promise.all([
+        adminApi.pendingCreators(),
+        adminApi.pendingGroups(),
       ]);
-      setStats(s);
-      setCreators(Array.isArray(c) ? c : []);
-      setGroups(Array.isArray(g) ? g : []);
+      const c = Array.isArray(creators) ? creators : [];
+      const g = Array.isArray(groups) ? groups : [];
+      setCreators(c);
+      setGroups(g);
+      setStats({
+        studentsCount: 0,
+        allCreatorsCount: c.length,
+        pendingCreatorsCount: c.length,
+        approvedCreatorsCount: 0,
+        rejectedCreatorsCount: 0,
+        allGroupsCount: g.length,
+        pendingGroupsCount: g.length,
+        approvedGroupsCount: 0,
+        rejectedGroupsCount: 0,
+      });
     } catch (e) {
       setLoadErr(e.message || "Failed to load admin dashboard");
     }
   };
 
   useEffect(() => {
-    refresh();
+    const id = setTimeout(() => {
+      void refresh();
+    }, 0);
+    return () => clearTimeout(id);
   }, [activeSection]);
 
-  const pendingCreators = useMemo(
-    () => creators.filter((c) => c.status === "pending"),
-    [creators]
-  );
-  const pendingGroups = useMemo(
-    () => groups.filter((g) => g.status === "pending"),
-    [groups]
-  );
+  const pendingCreators = useMemo(() => creators, [creators]);
+  const pendingGroups = useMemo(() => groups, [groups]);
 
-  const handleApproveCreator = async (email) => {
+  const handleApproveCreator = async (id) => {
+    const c = creators.find((x) => x.id === id);
     try {
-      await adminApi.approveCreator(email);
+      await adminApi.approveCreator(id);
+      const me = JSON.parse(localStorage.getItem("loggedInUser") || "null");
+      addNotification({
+        type: "admin",
+        title: "Creator approved",
+        message: `You approved group creator ${c?.fullName || id}.`,
+        userEmail: me?.email || "",
+        forEveryone: false,
+      });
+      if (c?.email) {
+        addNotification({
+          type: "admin",
+          title: "Account approved",
+          message:
+            "Your group creator account was approved. You can sign in and create study groups.",
+          userEmail: c.email,
+          forEveryone: false,
+        });
+      }
       await refresh();
       alert("Creator approved successfully.");
     } catch (e) {
@@ -71,9 +102,18 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleRejectCreator = async (email) => {
+  const handleRejectCreator = async (id) => {
+    const c = creators.find((x) => x.id === id);
     try {
-      await adminApi.rejectCreator(email);
+      await adminApi.rejectCreator(id);
+      const me = JSON.parse(localStorage.getItem("loggedInUser") || "null");
+      addNotification({
+        type: "admin",
+        title: "Creator rejected",
+        message: `You rejected registration for ${c?.fullName || id}.`,
+        userEmail: me?.email || "",
+        forEveryone: false,
+      });
       await refresh();
       alert("Creator rejected successfully.");
     } catch (e) {
@@ -84,6 +124,14 @@ export default function AdminDashboard() {
   const handleApproveGroup = async (groupId) => {
     try {
       await adminApi.approveGroup(groupId);
+      const me = JSON.parse(localStorage.getItem("loggedInUser") || "null");
+      addNotification({
+        type: "admin",
+        title: "Study group approved",
+        message: `You approved study group #${groupId}.`,
+        userEmail: me?.email || "",
+        forEveryone: false,
+      });
       await refresh();
       alert("Group approved successfully.");
     } catch (e) {
@@ -94,6 +142,14 @@ export default function AdminDashboard() {
   const handleRejectGroup = async (groupId) => {
     try {
       await adminApi.rejectGroup(groupId);
+      const me = JSON.parse(localStorage.getItem("loggedInUser") || "null");
+      addNotification({
+        type: "admin",
+        title: "Study group rejected",
+        message: `You rejected study group #${groupId}.`,
+        userEmail: me?.email || "",
+        forEveryone: false,
+      });
       await refresh();
       alert("Group rejected successfully.");
     } catch (e) {
@@ -102,14 +158,16 @@ export default function AdminDashboard() {
   };
 
   const getStatusBadgeClass = (status) => {
-    if (status === "approved") return "bg-green-100 text-green-700";
-    if (status === "rejected") return "bg-red-100 text-red-700";
+    const s = (status || "").toLowerCase();
+    if (s === "approved") return "bg-green-100 text-green-700";
+    if (s === "rejected") return "bg-red-100 text-red-700";
     return "bg-amber-100 text-amber-700";
   };
 
   const getStatusText = (status) => {
-    if (status === "approved") return "Approved";
-    if (status === "rejected") return "Rejected";
+    const s = (status || "").toLowerCase();
+    if (s === "approved") return "Approved";
+    if (s === "rejected") return "Rejected";
     return "Pending";
   };
 
@@ -262,7 +320,7 @@ export default function AdminDashboard() {
                   <div className="space-y-4">
                     {pendingCreators.map((creator) => (
                       <div
-                        key={creator.email}
+                        key={creator.id}
                         className="p-4 rounded-2xl border bg-slate-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
                       >
                         <div>
@@ -276,14 +334,14 @@ export default function AdminDashboard() {
 
                         <div className="flex gap-3">
                           <button
-                            onClick={() => handleApproveCreator(creator.email)}
+                            onClick={() => handleApproveCreator(creator.id)}
                             className="px-5 py-2 rounded-xl bg-green-500 text-white font-semibold hover:bg-green-600 transition"
                           >
                             Approve
                           </button>
 
                           <button
-                            onClick={() => handleRejectCreator(creator.email)}
+                            onClick={() => handleRejectCreator(creator.id)}
                             className="px-5 py-2 rounded-xl bg-red-500 text-white font-semibold hover:bg-red-600 transition"
                           >
                             Reject
@@ -314,14 +372,14 @@ export default function AdminDashboard() {
                       >
                         <div className="flex items-center gap-4">
                           <img
-                            src={group.image}
-                            alt={group.title}
+                            src={group.image || placeholderGroupImage}
+                            alt={group.subject}
                             className="w-14 h-14 rounded-xl object-cover"
                           />
 
                           <div>
                             <h4 className="font-bold text-slate-900">
-                              {group.title}
+                              {group.subject}
                             </h4>
                             <p className="text-sm text-slate-500">
                               Creator: {group.creatorName}
@@ -329,6 +387,21 @@ export default function AdminDashboard() {
                             <p className="text-sm text-slate-500">
                               Subject: {group.subject}
                             </p>
+                            <p className="text-sm text-slate-600 mt-1">
+                              Roster:{" "}
+                              <span className="font-medium text-slate-800">
+                                1 creator + {group.approvedMemberCount ?? 0}{" "}
+                                approved student(s)
+                              </span>{" "}
+                              (max {group.maximumMembers}). Pending join
+                              requests: {group.pendingJoinRequestCount ?? 0}.
+                            </p>
+                            <Link
+                              to={`/groups/${group.id}`}
+                              className="text-sm text-blue-600 font-medium hover:underline mt-1 inline-block"
+                            >
+                              View group page (full member names)
+                            </Link>
                           </div>
                         </div>
 
@@ -371,7 +444,7 @@ export default function AdminDashboard() {
                   <div className="space-y-4">
                     {creators.map((creator) => (
                       <div
-                        key={creator.email}
+                        key={creator.id}
                         className="p-4 rounded-2xl border bg-slate-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
                       >
                         <div>
@@ -386,29 +459,27 @@ export default function AdminDashboard() {
                         <div className="flex items-center gap-3 flex-wrap">
                           <span
                             className={`px-3 py-1 rounded-full text-xs font-semibold ${getStatusBadgeClass(
-                              creator.status
+                              "pending"
                             )}`}
                           >
-                            {getStatusText(creator.status)}
+                            {getStatusText("pending")}
                           </span>
 
-                          {creator.status === "pending" && (
-                            <>
-                              <button
-                                onClick={() => handleApproveCreator(creator.email)}
-                                className="px-4 py-2 rounded-xl bg-green-500 text-white font-semibold hover:bg-green-600 transition"
-                              >
-                                <FaUserCheck />
-                              </button>
+                          <>
+                            <button
+                              onClick={() => handleApproveCreator(creator.id)}
+                              className="px-4 py-2 rounded-xl bg-green-500 text-white font-semibold hover:bg-green-600 transition"
+                            >
+                              <FaUserCheck />
+                            </button>
 
-                              <button
-                                onClick={() => handleRejectCreator(creator.email)}
-                                className="px-4 py-2 rounded-xl bg-red-500 text-white font-semibold hover:bg-red-600 transition"
-                              >
-                                <FaUserTimes />
-                              </button>
-                            </>
-                          )}
+                            <button
+                              onClick={() => handleRejectCreator(creator.id)}
+                              className="px-4 py-2 rounded-xl bg-red-500 text-white font-semibold hover:bg-red-600 transition"
+                            >
+                              <FaUserTimes />
+                            </button>
+                          </>
                         </div>
                       </div>
                     ))}
@@ -439,14 +510,14 @@ export default function AdminDashboard() {
                       >
                         <div className="flex items-center gap-4">
                           <img
-                            src={group.image}
-                            alt={group.title}
+                            src={group.image || placeholderGroupImage}
+                            alt={group.subject}
                             className="w-14 h-14 rounded-xl object-cover"
                           />
 
                           <div>
                             <h4 className="font-bold text-slate-900">
-                              {group.title}
+                              {group.subject}
                             </h4>
                             <p className="text-sm text-slate-500">
                               Creator: {group.creatorName}
@@ -454,6 +525,21 @@ export default function AdminDashboard() {
                             <p className="text-sm text-slate-500">
                               Subject: {group.subject}
                             </p>
+                            <p className="text-sm text-slate-600 mt-1">
+                              Roster:{" "}
+                              <span className="font-medium text-slate-800">
+                                1 creator + {group.approvedMemberCount ?? 0}{" "}
+                                approved student(s)
+                              </span>{" "}
+                              (max {group.maximumMembers}). Pending join
+                              requests: {group.pendingJoinRequestCount ?? 0}.
+                            </p>
+                            <Link
+                              to={`/groups/${group.id}`}
+                              className="text-sm text-blue-600 font-medium hover:underline mt-1 inline-block"
+                            >
+                              View group page (full member names)
+                            </Link>
                           </div>
                         </div>
 

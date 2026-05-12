@@ -3,7 +3,10 @@ import { useNavigate, Link } from "react-router-dom";
 import Navbar from "../components/common/Navbar";
 import GroupCard from "../components/home/GroupCard";
 import HeroImage from "../assets/images/Hero.png";
-import { groupsApi } from "../services/studyGroupApi.js";
+import {
+  groupsApi,
+  formatMeetingSchedule,
+} from "../services/studyGroupApi.js";
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -38,11 +41,11 @@ export default function HomePage() {
   const allGroups = useMemo(() => {
     return creatorGroups.map((group) => ({
       id: group.id,
-      title: group.title,
+      title: group.subject || "Study group",
       subject: group.subject || "General",
-      time: group.time || "Not specified",
-      members: group.members || `0/${group.maxMembers || 0}`,
-      status: group.type || "Online",
+      time: formatMeetingSchedule(group.meetingSchedule),
+      members: `Up to ${group.maximumMembers ?? 0} members`,
+      status: group.meetingType || "Online",
       image:
         group.image ||
         "https://images.unsplash.com/photo-1522202176988-66273c2fd55f?w=600",
@@ -106,8 +109,9 @@ export default function HomePage() {
       <main className="max-w-7xl mx-auto px-6 py-10">
         {loadError && (
           <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900 text-sm">
-            {loadError} — Is the API running at https://localhost:5001 (or Vite
-            proxy configured)?
+            {loadError} — Start the API (for example{" "}
+            <code className="rounded bg-amber-100 px-1">dotnet run</code> on
+            http://localhost:5118) and keep the Vite dev proxy enabled.
           </div>
         )}
 

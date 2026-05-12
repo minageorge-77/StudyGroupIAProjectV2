@@ -13,6 +13,7 @@ export default function CreateGroupPage() {
     maxMembers: "",
     type: "Online",
     meeting: "",
+    location: "",
     image: "",
   });
 
@@ -50,7 +51,9 @@ export default function CreateGroupPage() {
     }
 
     if (!formData.meeting.trim()) {
-      newErrors.meeting = "Meeting time is required";
+      newErrors.meeting = "Meeting schedule is required";
+    } else if (Number.isNaN(new Date(formData.meeting).getTime())) {
+      newErrors.meeting = "Enter a valid date and time";
     }
 
     setErrors(newErrors);
@@ -73,14 +76,19 @@ export default function CreateGroupPage() {
 
     setSubmitting(true);
     try {
+      const meetingSchedule = new Date(formData.meeting).toISOString();
+      const description = formData.title.trim()
+        ? `Group: ${formData.title.trim()}\n\n${formData.description.trim()}`
+        : formData.description.trim();
+
       await groupsApi.create({
-        title: formData.title,
-        subject: formData.subject,
-        description: formData.description,
-        maxMembers: Number(formData.maxMembers),
-        type: formData.type,
-        meeting: formData.meeting,
-        image: formData.image.trim() || null,
+        subject: formData.subject.trim(),
+        description,
+        maximumMembers: Number(formData.maxMembers),
+        meetingType: formData.type === "Offline" ? 2 : 1,
+        location:
+          formData.type === "Offline" ? formData.location.trim() || null : null,
+        meetingSchedule,
       });
 
       alert("Group created successfully and is pending admin approval.");
@@ -196,20 +204,41 @@ export default function CreateGroupPage() {
 
           <div>
             <label className="block mb-2 font-medium text-slate-700">
-              Meeting Schedule
+              Meeting schedule
             </label>
             <input
-              type="text"
+              type="datetime-local"
               name="meeting"
               value={formData.meeting}
               onChange={handleChange}
-              placeholder="Example: Mon & Wed - 7PM"
               className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             {errors.meeting && (
               <p className="text-red-500 text-sm mt-1">{errors.meeting}</p>
             )}
+            <p className="text-xs text-slate-500 mt-1">
+              Used for search by meeting date and shown on the group card.
+            </p>
           </div>
+
+          {formData.type === "Offline" && (
+            <div>
+              <label className="block mb-2 font-medium text-slate-700">
+                Location
+              </label>
+              <input
+                type="text"
+                name="location"
+                value={formData.location}
+                onChange={handleChange}
+                placeholder="Campus, room, or address"
+                className="w-full px-4 py-3 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              {errors.location && (
+                <p className="text-red-500 text-sm mt-1">{errors.location}</p>
+              )}
+            </div>
+          )}
 
           <div>
             <label className="block mb-2 font-medium text-slate-700">

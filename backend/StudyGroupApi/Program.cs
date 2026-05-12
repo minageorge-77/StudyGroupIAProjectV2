@@ -118,7 +118,7 @@ using (var scope = app.Services.CreateScope())
             IsApproved = true
         };
 
-        admin.PasswordHash = passwordHasher.HashPassword(admin, "123456");
+        admin.PasswordHash = passwordHasher.HashPassword(admin, "Admin123!");
 
         db.Users.Add(admin);
         await db.SaveChangesAsync();

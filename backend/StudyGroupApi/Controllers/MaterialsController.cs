@@ -6,86 +6,120 @@ using StudyGroupApi.DTOs;
 using StudyGroupApi.Entities;
 using StudyGroupApi.Enums;
 using StudyGroupApi.Services;
+using System.Security.Claims;
 
-namespace StudyGroup.Api.Controllers;
-
-[ApiController]
-[Route("api/groups/{groupId}/materials")]
-[Authorize]
-public class MaterialsController : ControllerBase
+namespace StudyGroupApi.Controllers
 {
-    private readonly AppDbContext _db;
-
-    public MaterialsController(AppDbContext db)
+    [Route("api/[controller]")]
+    [ApiController]
+    public class MaterialsController : ControllerBase
     {
-        _db = db;
-    }
+        private readonly AppDbContext _context;
+        private readonly IWebHostEnvironment _environment;
 
-    [HttpGet]
-    public async Task<IActionResult> GetMaterials(int groupId)
-    {
-        var userId = UserHelper.GetUserId(User);
-
-        var isMember = await IsGroupMember(groupId, userId);
-
-        if (!isMember)
+        public MaterialsController(AppDbContext context, IWebHostEnvironment environment)
         {
-            return Forbid();
+            _context = context;
+            _environment = environment;
         }
 
-        var materials = await _db.GroupMaterials
-            .Include(m => m.UploadedByUser)
-            .Where(m => m.StudyGroupId == groupId)
-            .Select(m => new
+        [HttpPost("upload")]
+        [Authorize]
+        public async Task<IActionResult> UploadMaterial([FromForm] AddMaterialDto dto)
+        {
+            if (dto.File == null || dto.File.Length == 0)
+                return BadRequest("No file uploaded.");
+
+            var allowedExtensions = new[] { ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".txt", ".png", ".jpg", ".jpeg" };
+
+            var extension = Path.GetExtension(dto.File.FileName).ToLower();
+
+            if (!allowedExtensions.Contains(extension))
+                return BadRequest("File type is not allowed.");
+
+            if (dto.File.Length > 10 * 1024 * 1024)
+                return BadRequest("File size must be less than 10 MB.");
+
+            var groupExists = await _context.StudyGroups.AnyAsync(g => g.Id == dto.StudyGroupId);
+
+            if (!groupExists)
+                return NotFound("Study group not found.");
+
+            var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrEmpty(userIdClaim))
             {
-                m.Id,
-                m.Title,
-                m.FileUrl,
-                UploadedBy = m.UploadedByUser.FullName,
-                m.CreatedAt
-            })
-            .ToListAsync();
+                return Unauthorized("User ID not found in token.");
+            }
 
-        return Ok(materials);
-    }
+            if (!int.TryParse(userIdClaim, out int userId))
+            {
+                return Unauthorized("Invalid user ID in token.");
+            }
 
-    [HttpPost]
-    public async Task<IActionResult> AddMaterial(int groupId, AddMaterialDto dto)
-    {
-        var userId = UserHelper.GetUserId(User);
+            var uploadsFolder = Path.Combine(_environment.WebRootPath, "uploads", "materials");
 
-        var isMember = await IsGroupMember(groupId, userId);
+            if (!Directory.Exists(uploadsFolder))
+                Directory.CreateDirectory(uploadsFolder);
 
-        if (!isMember)
-        {
-            return Forbid();
+            var storedFileName = $"{Guid.NewGuid()}{extension}";
+            var filePath = Path.Combine(uploadsFolder, storedFileName);
+
+            using (var stream = new FileStream(filePath, FileMode.Create))
+            {
+                await dto.File.CopyToAsync(stream);
+            }
+
+            var fileUrl = $"{Request.Scheme}://{Request.Host}/uploads/materials/{storedFileName}";
+
+            var material = new GroupMaterial
+            {
+                StudyGroupId = dto.StudyGroupId,
+                Title = dto.Title,
+                FileUrl = fileUrl,
+                OriginalFileName = dto.File.FileName,
+                StoredFileName = storedFileName,
+                ContentType = dto.File.ContentType,
+                FileSize = dto.File.Length,
+                UploadedAt = DateTime.UtcNow,
+                UploadedByUserId = userId
+            };
+
+            _context.GroupMaterials.Add(material);
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                message = "Material uploaded successfully.",
+                material.Id,
+                material.Title,
+                material.FileUrl,
+                material.OriginalFileName,
+                material.ContentType,
+                material.FileSize,
+                material.UploadedAt
+            });
         }
 
-        var material = new GroupMaterial
+        [HttpGet("group/{groupId}")]
+        public async Task<IActionResult> GetMaterialsByGroup(int groupId)
         {
-            StudyGroupId = groupId,
-            UploadedByUserId = userId,
-            Title = dto.Title,
-            FileUrl = dto.FileUrl
-        };
+            var materials = await _context.GroupMaterials
+                .Where(m => m.StudyGroupId == groupId)
+                .OrderByDescending(m => m.UploadedAt)
+                .Select(m => new
+                {
+                    m.Id,
+                    m.Title,
+                    m.FileUrl,
+                    m.OriginalFileName,
+                    m.ContentType,
+                    m.FileSize,
+                    m.UploadedAt
+                })
+                .ToListAsync();
 
-        _db.GroupMaterials.Add(material);
-        await _db.SaveChangesAsync();
-
-        return Ok("Material added successfully.");
-    }
-
-    private async Task<bool> IsGroupMember(int groupId, int userId)
-    {
-        var isCreator = await _db.StudyGroups.AnyAsync(g =>
-            g.Id == groupId &&
-            g.CreatorId == userId);
-
-        var isApprovedStudent = await _db.JoinRequests.AnyAsync(j =>
-            j.StudyGroupId == groupId &&
-            j.StudentId == userId &&
-            j.Status == ApprovalStatus.Approved);
-
-        return isCreator || isApprovedStudent;
+            return Ok(materials);
+        }
     }
 }

@@ -92,6 +92,8 @@ app.UseSwaggerUI();
 
 app.UseCors("FrontendPolicy");
 
+app.UseStaticFiles();
+
 app.UseAuthentication();
 app.UseAuthorization();
 

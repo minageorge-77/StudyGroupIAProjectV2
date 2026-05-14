@@ -1,10 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using StudyGroupApi.Data;
 using StudyGroupApi.DTOs;
-using StudyGroupApi.Entities;
-using StudyGroupApi.Enums;
 using StudyGroupApi.Services;
 
 namespace StudyGroup.Api.Controllers;
@@ -14,37 +10,21 @@ namespace StudyGroup.Api.Controllers;
 [Authorize]
 public class MaterialsController : ControllerBase
 {
-    private readonly AppDbContext _db;
+    private readonly IMaterialService _materialService;
 
-    public MaterialsController(AppDbContext db)
+    public MaterialsController(IMaterialService materialService)
     {
-        _db = db;
+        _materialService = materialService;
     }
 
     [HttpGet]
     public async Task<IActionResult> GetMaterials(int groupId)
     {
         var userId = UserHelper.GetUserId(User);
+        var (allowed, materials) = await _materialService.GetMaterialsAsync(groupId, userId);
 
-        var isMember = await IsGroupMember(groupId, userId);
-
-        if (!isMember)
-        {
+        if (!allowed)
             return Forbid();
-        }
-
-        var materials = await _db.GroupMaterials
-            .Include(m => m.UploadedByUser)
-            .Where(m => m.StudyGroupId == groupId)
-            .Select(m => new
-            {
-                m.Id,
-                m.Title,
-                m.FileUrl,
-                UploadedBy = m.UploadedByUser.FullName,
-                m.CreatedAt
-            })
-            .ToListAsync();
 
         return Ok(materials);
     }
@@ -53,67 +33,15 @@ public class MaterialsController : ControllerBase
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> AddMaterial(int groupId, [FromForm] UploadMaterialDto dto)
     {
-        var userId = UserHelper.GetUserId(User);
-
-        var isMember = await IsGroupMember(groupId, userId);
-
-        if (!isMember)
-        {
-            return Forbid();
-        }
-
         if (dto.File == null || dto.File.Length == 0)
-        {
             return BadRequest(new { message = "File is empty or missing." });
-        }
 
-        var uploadsFolder = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "material", "uploads");
-        if (!Directory.Exists(uploadsFolder))
-        {
-            Directory.CreateDirectory(uploadsFolder);
-        }
+        var userId = UserHelper.GetUserId(User);
+        var (allowed, fileUrl) = await _materialService.AddMaterialAsync(groupId, userId, dto);
 
-        var uniqueFileName = Guid.NewGuid().ToString() + "_" + dto.File.FileName;
-        var filePath = Path.Combine(uploadsFolder, uniqueFileName);
-
-        using (var stream = new FileStream(filePath, FileMode.Create))
-        {
-            await dto.File.CopyToAsync(stream);
-        }
-
-        var fileUrl = $"/material/uploads/{uniqueFileName}";
-
-        var material = new GroupMaterial
-        {
-            StudyGroupId = groupId,
-            UploadedByUserId = userId,
-            Title = dto.Title,
-            FileUrl = fileUrl,
-            UploadedAt = DateTime.UtcNow,
-            ContentType = dto.File.ContentType,
-            FileSize = dto.File.Length,
-            OriginalFileName = dto.File.FileName,
-            StoredFileName = uniqueFileName,
-            CreatedAt = DateTime.UtcNow
-        };
-
-        _db.GroupMaterials.Add(material);
-        await _db.SaveChangesAsync();
+        if (!allowed)
+            return Forbid();
 
         return Ok(new { message = "Material added successfully.", url = fileUrl });
-    }
-
-    private async Task<bool> IsGroupMember(int groupId, int userId)
-    {
-        var isCreator = await _db.StudyGroups.AnyAsync(g =>
-            g.Id == groupId &&
-            g.CreatorId == userId);
-
-        var isApprovedStudent = await _db.JoinRequests.AnyAsync(j =>
-            j.StudyGroupId == groupId &&
-            j.StudentId == userId &&
-            j.Status == ApprovalStatus.Approved);
-
-        return isCreator || isApprovedStudent;
     }
 }

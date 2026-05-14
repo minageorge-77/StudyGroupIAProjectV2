@@ -1,8 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using StudyGroupApi.Data;
-using StudyGroupApi.Enums;
+using StudyGroupApi.Services;
 
 namespace StudyGroup.Api.Controllers;
 
@@ -11,43 +9,28 @@ namespace StudyGroup.Api.Controllers;
 [Authorize(Roles = "Admin")]
 public class AdminController : ControllerBase
 {
-    private readonly AppDbContext _db;
+    private readonly IAdminService _adminService;
 
-    public AdminController(AppDbContext db)
+    public AdminController(IAdminService adminService)
     {
-        _db = db;
+        _adminService = adminService;
     }
 
     [HttpGet("pending-creators")]
     public async Task<IActionResult> GetPendingCreators()
     {
-        var creators = await _db.Users
-            .Where(u => u.Role == UserRole.GroupCreator && !u.IsApproved)
-            .Select(u => new
-            {
-                u.Id,
-                u.FullName,
-                u.Email,
-                Role = u.Role.ToString(),
-                u.CreatedAt
-            })
-            .ToListAsync();
-
+        var creators = await _adminService.GetPendingCreatorsAsync();
         return Ok(creators);
     }
 
     [HttpPost("creators/{id}/approve")]
     public async Task<IActionResult> ApproveCreator(int id)
     {
-        var creator = await _db.Users.FindAsync(id);
-
-        if (creator == null || creator.Role != UserRole.GroupCreator)
+        var success = await _adminService.ApproveCreatorAsync(id);
+        if (!success)
         {
             return NotFound("Group Creator not found.");
         }
-
-        creator.IsApproved = true;
-        await _db.SaveChangesAsync();
 
         return Ok("Group Creator approved.");
     }
@@ -55,15 +38,11 @@ public class AdminController : ControllerBase
     [HttpPost("creators/{id}/reject")]
     public async Task<IActionResult> RejectCreator(int id)
     {
-        var creator = await _db.Users.FindAsync(id);
-
-        if (creator == null || creator.Role != UserRole.GroupCreator)
+        var success = await _adminService.RejectCreatorAsync(id);
+        if (!success)
         {
             return NotFound("Group Creator not found.");
         }
-
-        _db.Users.Remove(creator);
-        await _db.SaveChangesAsync();
 
         return Ok("Group Creator rejected and deleted.");
     }
@@ -71,43 +50,18 @@ public class AdminController : ControllerBase
     [HttpGet("pending-groups")]
     public async Task<IActionResult> GetPendingGroups()
     {
-        var groups = await _db.StudyGroups
-            .Include(g => g.Creator)
-            .Where(g => g.Status == ApprovalStatus.Pending)
-            .Select(g => new
-            {
-                g.Id,
-                CreatorName = g.Creator.FullName,
-                CreatorEmail = g.Creator.Email,
-                g.Subject,
-                g.Description,
-                g.MaximumMembers,
-                MeetingType = g.MeetingType.ToString(),
-                g.Location,
-                g.MeetingSchedule,
-                Status = g.Status.ToString(),
-                ApprovedMemberCount = g.JoinRequests.Count(j =>
-                    j.Status == ApprovalStatus.Approved),
-                PendingJoinRequestCount = g.JoinRequests.Count(j =>
-                    j.Status == ApprovalStatus.Pending),
-            })
-            .ToListAsync();
-
+        var groups = await _adminService.GetPendingGroupsAsync();
         return Ok(groups);
     }
 
     [HttpPost("groups/{id}/approve")]
     public async Task<IActionResult> ApproveGroup(int id)
     {
-        var group = await _db.StudyGroups.FindAsync(id);
-
-        if (group == null)
+        var success = await _adminService.ApproveGroupAsync(id);
+        if (!success)
         {
             return NotFound("Group not found.");
         }
-
-        group.Status = ApprovalStatus.Approved;
-        await _db.SaveChangesAsync();
 
         return Ok("Study group approved.");
     }
@@ -115,15 +69,11 @@ public class AdminController : ControllerBase
     [HttpPost("groups/{id}/reject")]
     public async Task<IActionResult> RejectGroup(int id)
     {
-        var group = await _db.StudyGroups.FindAsync(id);
-
-        if (group == null)
+        var success = await _adminService.RejectGroupAsync(id);
+        if (!success)
         {
             return NotFound("Group not found.");
         }
-
-        group.Status = ApprovalStatus.Rejected;
-        await _db.SaveChangesAsync();
 
         return Ok("Study group rejected.");
     }
@@ -131,71 +81,21 @@ public class AdminController : ControllerBase
     [HttpGet("dashboard-stats")]
     public async Task<IActionResult> GetDashboardStats()
     {
-        var studentsCount = await _db.Users.CountAsync(u => u.Role == UserRole.Student);
-        var creatorsCount = await _db.Users.CountAsync(u => u.Role == UserRole.GroupCreator);
-        var pendingCreatorsCount = await _db.Users.CountAsync(u => u.Role == UserRole.GroupCreator && !u.IsApproved);
-        var approvedCreatorsCount = creatorsCount - pendingCreatorsCount;
-        
-        var groupsCount = await _db.StudyGroups.CountAsync();
-        var pendingGroupsCount = await _db.StudyGroups.CountAsync(g => g.Status == ApprovalStatus.Pending);
-        var approvedGroupsCount = await _db.StudyGroups.CountAsync(g => g.Status == ApprovalStatus.Approved);
-        var rejectedGroupsCount = await _db.StudyGroups.CountAsync(g => g.Status == ApprovalStatus.Rejected);
-
-        return Ok(new
-        {
-            StudentsCount = studentsCount,
-            AllCreatorsCount = creatorsCount,
-            PendingCreatorsCount = pendingCreatorsCount,
-            ApprovedCreatorsCount = approvedCreatorsCount,
-            RejectedCreatorsCount = 0,
-            AllGroupsCount = groupsCount,
-            PendingGroupsCount = pendingGroupsCount,
-            ApprovedGroupsCount = approvedGroupsCount,
-            RejectedGroupsCount = rejectedGroupsCount
-        });
+        var stats = await _adminService.GetDashboardStatsAsync();
+        return Ok(stats);
     }
 
     [HttpGet("creators")]
     public async Task<IActionResult> GetAllCreators()
     {
-        var creators = await _db.Users
-            .Where(u => u.Role == UserRole.GroupCreator)
-            .Select(u => new
-            {
-                u.Id,
-                u.FullName,
-                u.Email,
-                Role = u.Role.ToString(),
-                Status = u.IsApproved ? "approved" : "pending",
-                u.CreatedAt
-            })
-            .ToListAsync();
-
+        var creators = await _adminService.GetAllCreatorsAsync();
         return Ok(creators);
     }
 
     [HttpGet("groups")]
     public async Task<IActionResult> GetAllGroups()
     {
-        var groups = await _db.StudyGroups
-            .Include(g => g.Creator)
-            .Select(g => new
-            {
-                g.Id,
-                CreatorName = g.Creator.FullName,
-                CreatorEmail = g.Creator.Email,
-                g.Subject,
-                g.Description,
-                g.MaximumMembers,
-                MeetingType = g.MeetingType.ToString(),
-                g.Location,
-                g.MeetingSchedule,
-                Status = g.Status.ToString().ToLower(),
-                ApprovedMemberCount = g.JoinRequests.Count(j => j.Status == ApprovalStatus.Approved),
-                PendingJoinRequestCount = g.JoinRequests.Count(j => j.Status == ApprovalStatus.Pending),
-            })
-            .ToListAsync();
-
+        var groups = await _adminService.GetAllGroupsAsync();
         return Ok(groups);
     }
 }

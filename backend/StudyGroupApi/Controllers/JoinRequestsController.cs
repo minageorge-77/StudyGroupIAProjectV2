@@ -1,9 +1,5 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using StudyGroupApi.Data;
-using StudyGroupApi.Entities;
-using StudyGroupApi.Enums;
 using StudyGroupApi.Services;
 
 namespace StudyGroup.Api.Controllers;
@@ -12,11 +8,11 @@ namespace StudyGroup.Api.Controllers;
 [Route("api/[controller]")]
 public class JoinRequestsController : ControllerBase
 {
-    private readonly AppDbContext _db;
+    private readonly IJoinRequestService _joinRequestService;
 
-    public JoinRequestsController(AppDbContext db)
+    public JoinRequestsController(IJoinRequestService joinRequestService)
     {
-        _db = db;
+        _joinRequestService = joinRequestService;
     }
 
     [HttpPost("{groupId}")]
@@ -24,43 +20,12 @@ public class JoinRequestsController : ControllerBase
     public async Task<IActionResult> RequestToJoin(int groupId)
     {
         var studentId = UserHelper.GetUserId(User);
+        var (success, message) = await _joinRequestService.RequestToJoinAsync(groupId, studentId);
 
-        var group = await _db.StudyGroups.FindAsync(groupId);
+        if (!success)
+            return BadRequest(message);
 
-        if (group == null || group.Status != ApprovalStatus.Approved)
-        {
-            return BadRequest("Group is not available.");
-        }
-
-        var existingRequest = await _db.JoinRequests.AnyAsync(j =>
-            j.StudentId == studentId &&
-            j.StudyGroupId == groupId);
-
-        if (existingRequest)
-        {
-            return BadRequest("You already requested to join this group.");
-        }
-
-        var approvedMembersCount = await _db.JoinRequests.CountAsync(j =>
-            j.StudyGroupId == groupId &&
-            j.Status == ApprovalStatus.Approved);
-
-        if (approvedMembersCount >= group.MaximumMembers)
-        {
-            return BadRequest("Group is already full.");
-        }
-
-        var request = new JoinRequest
-        {
-            StudentId = studentId,
-            StudyGroupId = groupId,
-            Status = ApprovalStatus.Pending
-        };
-
-        _db.JoinRequests.Add(request);
-        await _db.SaveChangesAsync();
-
-        return Ok("Join request sent.");
+        return Ok(message);
     }
 
     [HttpGet("group/{groupId}")]
@@ -68,27 +33,10 @@ public class JoinRequestsController : ControllerBase
     public async Task<IActionResult> GetGroupJoinRequests(int groupId)
     {
         var creatorId = UserHelper.GetUserId(User);
+        var (found, requests) = await _joinRequestService.GetGroupJoinRequestsAsync(groupId, creatorId);
 
-        var group = await _db.StudyGroups
-            .FirstOrDefaultAsync(g => g.Id == groupId && g.CreatorId == creatorId);
-
-        if (group == null)
-        {
+        if (!found)
             return NotFound("Group not found.");
-        }
-
-        var requests = await _db.JoinRequests
-            .Include(j => j.Student)
-            .Where(j => j.StudyGroupId == groupId)
-            .Select(j => new
-            {
-                j.Id,
-                StudentName = j.Student.FullName,
-                StudentEmail = j.Student.Email,
-                Status = j.Status.ToString(),
-                j.CreatedAt
-            })
-            .ToListAsync();
 
         return Ok(requests);
     }
@@ -98,23 +46,13 @@ public class JoinRequestsController : ControllerBase
     public async Task<IActionResult> ApproveRequest(int requestId)
     {
         var creatorId = UserHelper.GetUserId(User);
+        var (found, allowed) = await _joinRequestService.ApproveRequestAsync(requestId, creatorId);
 
-        var request = await _db.JoinRequests
-            .Include(j => j.StudyGroup)
-            .FirstOrDefaultAsync(j => j.Id == requestId);
-
-        if (request == null)
-        {
+        if (!found)
             return NotFound("Request not found.");
-        }
 
-        if (request.StudyGroup.CreatorId != creatorId)
-        {
+        if (!allowed)
             return Forbid();
-        }
-
-        request.Status = ApprovalStatus.Approved;
-        await _db.SaveChangesAsync();
 
         return Ok("Join request approved.");
     }
@@ -124,23 +62,13 @@ public class JoinRequestsController : ControllerBase
     public async Task<IActionResult> RejectRequest(int requestId)
     {
         var creatorId = UserHelper.GetUserId(User);
+        var (found, allowed) = await _joinRequestService.RejectRequestAsync(requestId, creatorId);
 
-        var request = await _db.JoinRequests
-            .Include(j => j.StudyGroup)
-            .FirstOrDefaultAsync(j => j.Id == requestId);
-
-        if (request == null)
-        {
+        if (!found)
             return NotFound("Request not found.");
-        }
 
-        if (request.StudyGroup.CreatorId != creatorId)
-        {
+        if (!allowed)
             return Forbid();
-        }
-
-        request.Status = ApprovalStatus.Rejected;
-        await _db.SaveChangesAsync();
 
         return Ok("Join request rejected.");
     }

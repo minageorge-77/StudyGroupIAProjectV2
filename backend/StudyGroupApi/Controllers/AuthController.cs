@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,91 +14,36 @@ namespace StudyGroupApi.Controllers;
 [Route("api/[controller]")]
 public class AuthController : ControllerBase
 {
-    private readonly AppDbContext _db;
-    private readonly PasswordHasher<AppUser> _passwordHasher;
-    private readonly JwtService _jwtService;
+    private readonly IAuthService _authService;
 
-    public AuthController(
-        AppDbContext db,
-        PasswordHasher<AppUser> passwordHasher,
-        JwtService jwtService)
+    public AuthController(IAuthService authService)
     {
-        _db = db;
-        _passwordHasher = passwordHasher;
-        _jwtService = jwtService;
+        _authService = authService;
     }
 
     [HttpPost("register")]
     public async Task<IActionResult> Register(RegisterDto dto)
     {
-        var emailExists = await _db.Users.AnyAsync(u => u.Email == dto.Email);
+        var result = await _authService.RegisterAsync(dto);
 
-        if (emailExists)
+        if (!result.Success)
         {
-            return BadRequest("Email already exists.");
+            return BadRequest(result.Message);
         }
 
-        if (dto.Role == UserRole.Admin)
-        {
-            return BadRequest("You cannot register as Admin.");
-        }
-
-        var user = new AppUser
-        {
-            FullName = dto.FullName,
-            Email = dto.Email,
-            Role = dto.Role,
-            IsApproved = dto.Role == UserRole.Student
-        };
-
-        user.PasswordHash = _passwordHasher.HashPassword(user, dto.Password);
-
-        _db.Users.Add(user);
-        await _db.SaveChangesAsync();
-
-        if (user.Role == UserRole.GroupCreator)
-        {
-            return Ok("Group Creator account registered. Waiting for admin approval.");
-        }
-
-        return Ok("Student account registered successfully.");
+        return Ok(result.Message);
     }
 
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponseDto>> Login(LoginDto dto)
     {
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == dto.Email);
+        var result = await _authService.LoginAsync(dto);
 
-        if (user == null)
+        if (!result.Success)
         {
-            return Unauthorized("Invalid email or password.");
+            return Unauthorized(result.Message);
         }
 
-        var result = _passwordHasher.VerifyHashedPassword(
-            user,
-            user.PasswordHash,
-            dto.Password
-        );
-
-        if (result == PasswordVerificationResult.Failed)
-        {
-            return Unauthorized("Invalid email or password.");
-        }
-
-        if (!user.IsApproved)
-        {
-            return Unauthorized("Your account is waiting for admin approval.");
-        }
-
-        var token = _jwtService.CreateToken(user);
-
-        return Ok(new AuthResponseDto
-        {
-            Token = token,
-            UserId = user.Id,
-            FullName = user.FullName,
-            Email = user.Email,
-            Role = user.Role.ToString()
-        });
+        return Ok(result.Data);
     }
 }
